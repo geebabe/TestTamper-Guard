@@ -1,0 +1,8 @@
+- id: tamper-guard
+  name: TestTamper-Guard (Prevent Agent Test Reward-Hacking)
+  description: Zero-LLM AST semantic diffing guard that blocks test weakening, assertion deletion, and fixture poisoning.
+  entry: tamper-guard check --staged --strict-agent-mode --format human
+  language: python
+  types: [python]
+  pass_filenames: false
+

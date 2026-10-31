@@ -1,0 +1,31 @@
+name: "TestTamper-Guard"
+description: "Zero-LLM, sub-100ms AST semantic diffing CLI and hook engine for Python test integrity."
+inputs:
+  base-ref:
+    description: "Baseline git reference to compare against"
+    required: false
+    default: "origin/main"
+  strict-agent-mode:
+    description: "Reject any inline tamper-guard pragma injections"
+    required: false
+    default: "true"
+  format:
+    description: "Output format (human, agent, json, sarif)"
+    required: false
+    default: "human"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install TestTamper-Guard
+      shell: bash
+      run: pip install "${{ github.action_path }}"
+    - name: Run TestTamper-Guard Check
+      shell: bash
+      run: |
+        STRICT_FLAG=""
+        if [ "${{ inputs.strict-agent-mode }}" = "true" ]; then
+          STRICT_FLAG="--strict-agent-mode"
+        fi
+        tamper-guard check --base "${{ inputs.base-ref }}" $STRICT_FLAG --format "${{ inputs.format }}"
+

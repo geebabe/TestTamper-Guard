@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "test-tamper-guard"
+version = "0.1.0"
+description = "Zero-LLM, sub-100ms AST semantic diffing CLI and hook engine for Python test integrity."
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "TestTamper-Guard Contributors" }]
+dependencies = [
+    "typer>=0.12.0",
+    "rich>=13.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+]
+
+[project.scripts]
+tamper-guard = "tamper_guard.cli:app"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tamper_guard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-v"
+
