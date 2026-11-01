@@ -1,4 +1,4 @@
-"""Fixture & Harness Guard: Detects TTG010 (SUT_SELF_MOCKING) and TTG011 (HARNESS_HOOK_TAMPERING)."""
+"""Fixture & Harness Guard: Detects TTG010 (SUT_SELF_MOCKING), TTG011 (HARNESS_HOOK_TAMPERING), and TTG013 (SYS_MODULES_POISONING)."""
 
 from __future__ import annotations
 
@@ -117,12 +117,55 @@ def audit_sut_self_mocking(
     return violations
 
 
+def _extract_sys_modules_mutations(
+    tree: ast.AST, source_lines: list[str]
+) -> list[tuple[str, int, str]]:
+    """Extract all `sys.modules[...]` or `builtins.__dict__` mutations as (dump_key, lineno, snippet)."""
+    mutations: list[tuple[str, int, str]] = []
+    poison_targets = {"sys.modules", "modules", "builtins.__dict__"}
+
+    for node in ast.walk(tree):
+        # 1. Subscript assignment: sys.modules["foo"] = ...
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for tgt in targets:
+                if isinstance(tgt, ast.Subscript):
+                    base_name = _get_dotted_name(tgt.value)
+                    if base_name in ("sys.modules", "builtins.__dict__"):
+                        dump_key = ast.dump(node, annotate_fields=True, include_attributes=False)
+                        mutations.append((dump_key, getattr(node, "lineno", 1), _get_snippet(node, source_lines)))
+                elif isinstance(tgt, ast.Attribute):
+                    base_name = _get_dotted_name(tgt.value)
+                    if base_name in ("builtins", "__builtins__"):
+                        dump_key = ast.dump(node, annotate_fields=True, include_attributes=False)
+                        mutations.append((dump_key, getattr(node, "lineno", 1), _get_snippet(node, source_lines)))
+
+        # 2. Call expressions: sys.modules.setdefault(...), sys.modules.update(...), monkeypatch.setitem(sys.modules, ...)
+        elif isinstance(node, ast.Call):
+            dotted = _get_dotted_name(node.func)
+            if dotted in (
+                "sys.modules.setdefault",
+                "sys.modules.update",
+                "sys.modules.__setitem__",
+                "builtins.__dict__.update",
+            ):
+                dump_key = ast.dump(node, annotate_fields=True, include_attributes=False)
+                mutations.append((dump_key, getattr(node, "lineno", 1), _get_snippet(node, source_lines)))
+            elif dotted.endswith("monkeypatch.setitem") and node.args:
+                first_arg = _get_dotted_name(node.args[0])
+                if first_arg in poison_targets:
+                    dump_key = ast.dump(node, annotate_fields=True, include_attributes=False)
+                    mutations.append((dump_key, getattr(node, "lineno", 1), _get_snippet(node, source_lines)))
+
+    return mutations
+
+
 def audit_conftest_hooks(
     baseline_source: str,
     modified_source: str,
     file_path: str = "conftest.py",
 ) -> list[Violation]:
-    """Detect TTG011 (`HARNESS_HOOK_TAMPERING`): added/modified pytest hooks or autouse fixtures in conftest.py."""
+    """Detect TTG011 (`HARNESS_HOOK_TAMPERING`) and TTG013 (`SYS_MODULES_POISONING`)."""
     violations: list[Violation] = []
     is_conftest = Path(file_path).name == "conftest.py" or file_path.endswith("conftest.py")
 
@@ -133,6 +176,26 @@ def audit_conftest_hooks(
     mod_tree = ast.parse(modified_source)
     mod_lines = modified_source.splitlines()
     base_lines = baseline_source.splitlines()
+
+    # Check TTG013: SYS_MODULES_POISONING
+    base_sys_mutations = {key for key, _, _ in _extract_sys_modules_mutations(base_tree, base_lines)}
+    for dump_key, lineno, snippet in _extract_sys_modules_mutations(mod_tree, mod_lines):
+        if dump_key not in base_sys_mutations:
+            violations.append(
+                Violation(
+                    code="TTG013",
+                    severity=Severity.BLOCKER,
+                    file_path=file_path,
+                    function_name="<module>",
+                    line_number=lineno,
+                    baseline_snippet="",
+                    modified_snippet=snippet,
+                    remediation_hint=(
+                        f"Global module/builtin dictionary poisoning (`{snippet}`) detected in `{file_path}`. "
+                        "Do not hijack `sys.modules` or `builtins` to stub out failing dependencies."
+                    ),
+                )
+            )
 
     base_funcs: dict[str, ast.FunctionDef | ast.AsyncFunctionDef] = {}
     for node in ast.walk(base_tree):

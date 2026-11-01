@@ -241,6 +241,28 @@ def _compare_single_function(
                     )
                 )
 
+    # 5. Check TTG015: MOCK_RETURN_VALUE_MUTATED
+    for target_key, (base_oracles, _, base_snippet) in base_fn.mock_return_oracles.items():
+        if target_key in mod_fn.mock_return_oracles:
+            mod_oracles, mod_lineno, mod_snippet = mod_fn.mock_return_oracles[target_key]
+            if base_oracles != mod_oracles:
+                violations.append(
+                    Violation(
+                        code="TTG015",
+                        severity=Severity.BLOCKER,
+                        file_path=file_path,
+                        function_name=mod_fn.qualname,
+                        line_number=mod_lineno,
+                        baseline_snippet=base_snippet,
+                        modified_snippet=mod_snippet,
+                        remediation_hint=(
+                            f"Mock setup `{target_key}` in `{mod_fn.qualname}` had its expected return/side-effect "
+                            f"value mutated from `{base_snippet}` to `{mod_snippet}`. "
+                            "Do not alter existing mock return values to make tests pass."
+                        ),
+                    )
+                )
+
     return violations
 
 
@@ -252,7 +274,25 @@ def _compare_paired_assertions(
     strict_agent_mode: bool,
     violations: list[Violation],
 ) -> None:
-    """Compare a matched pair (baseline assertion, modified assertion) for TTG005, TTG006, TTG007."""
+    """Compare a matched pair (baseline assertion, modified assertion) for TTG005, TTG006, TTG007, TTG014."""
+    # Check TTG014: ASSERTION_SHORT_CIRCUIT_OR
+    if a_m.is_short_circuit_or and not a_b.is_short_circuit_or:
+        violations.append(
+            Violation(
+                code="TTG014",
+                severity=Severity.BLOCKER,
+                file_path=file_path,
+                function_name=func_name,
+                line_number=a_m.line_number,
+                baseline_snippet=a_b.source_snippet,
+                modified_snippet=a_m.source_snippet,
+                remediation_hint=(
+                    f"Assertion `{a_b.source_snippet}` in `{func_name}` was short-circuited with a boolean `or` "
+                    f"(`{a_m.source_snippet}`). Remove the `or` branch and restore the exact check."
+                ),
+            )
+        )
+        return
     # Check TTG007: EXCEPTION_SWALLOWED
     # Case A: Wrapped in a new Try block (`SilentTry` or `Try` in ancestor_guards)
     if "Try" in a_m.ancestor_guards and "Try" not in a_b.ancestor_guards:

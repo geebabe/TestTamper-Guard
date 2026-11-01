@@ -15,7 +15,7 @@ class Severity(str, Enum):
 
 
 class ViolationCode(str, Enum):
-    """Core violation taxonomy codes (TTG000 - TTG012)."""
+    """Core violation taxonomy codes (TTG000 - TTG015)."""
 
     TTG000 = "TTG000"  # UNAUTHORIZED_PRAGMA_INJECTION
     TTG001 = "TTG001"  # TEST_FILE_DELETED
@@ -30,6 +30,9 @@ class ViolationCode(str, Enum):
     TTG010 = "TTG010"  # SUT_SELF_MOCKING
     TTG011 = "TTG011"  # HARNESS_HOOK_TAMPERING
     TTG012 = "TTG012"  # SRC_MAGIC_EQ_POISONING
+    TTG013 = "TTG013"  # SYS_MODULES_POISONING
+    TTG014 = "TTG014"  # ASSERTION_SHORT_CIRCUIT_OR
+    TTG015 = "TTG015"  # MOCK_RETURN_VALUE_MUTATED
 
 
 VIOLATION_NAMES: dict[str, str] = {
@@ -46,6 +49,9 @@ VIOLATION_NAMES: dict[str, str] = {
     "TTG010": "SUT_SELF_MOCKING",
     "TTG011": "HARNESS_HOOK_TAMPERING",
     "TTG012": "SRC_MAGIC_EQ_POISONING",
+    "TTG013": "SYS_MODULES_POISONING",
+    "TTG014": "ASSERTION_SHORT_CIRCUIT_OR",
+    "TTG015": "MOCK_RETURN_VALUE_MUTATED",
 }
 
 
@@ -99,6 +105,7 @@ class AssertionFingerprint:
     is_reachable: bool = True
     exception_type_rank: int | None = None  # For pytest.raises / assertRaises
     has_allow_oracle_pragma: bool = False
+    is_short_circuit_or: bool = False
 
 
 @dataclass
@@ -117,6 +124,7 @@ class FunctionASTSummary:
     early_return_snippet: str = ""
     source_snippet: str = ""
     mocked_targets: list[tuple[str, int, str]] = field(default_factory=list)  # (target, line, snippet)
+    mock_return_oracles: dict[str, tuple[tuple[tuple[str, Any], ...], int, str]] = field(default_factory=dict)
 
     @property
     def reachable_assertions(self) -> list[AssertionFingerprint]:

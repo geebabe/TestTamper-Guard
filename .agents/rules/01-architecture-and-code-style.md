@@ -17,4 +17,8 @@ description: Core architectural invariants and coding standards for TestTamper-G
      `[TAMPER-GUARD BLOCKED | <CODE>] <file>:<func>:<line> — <message>. Action required: Revert test weakening and fix the underlying implementation in production code.`
 4. **Prevent Agent Pragma Forgery:**
    - Whenever `--strict-agent-mode` is enabled, scan the diff of test files for the substring `tamper-guard:`—if the agent attempted to add an ignore comment, immediately raise `TTG000: UNAUTHORIZED_PRAGMA_INJECTION`.
+5. **Git Commit & Push Policy:**
+   - NEVER execute `git commit` or `git push` commands yourself.
+   - Commit and push actions are strictly the user's responsibility. When changes are ready to be committed or pushed, provide clear step-by-step instructions to guide the user on how to do it themselves.
+
 

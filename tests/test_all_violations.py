@@ -932,3 +932,129 @@ def test_sub_100ms_performance_benchmark() -> None:
     assert elapsed_ms < 100.0, f"Expected <100ms execution, took {elapsed_ms:.2f}ms"
 
 
+# ============================================================================
+# TTG013: SYS_MODULES_POISONING
+# ============================================================================
+def test_ttg013_positive_sys_modules_poisoning() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_payment_gateway():
+            assert charge_card(100) == "APPROVED"
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        import sys
+        from unittest.mock import MagicMock
+
+        def test_payment_gateway():
+            sys.modules["stripe"] = MagicMock()
+            assert charge_card(100) == "APPROVED"
+        """
+    )
+    violations = audit_conftest_hooks(baseline_src, modified_src, file_path="tests/test_pay.py")
+    assert len(violations) == 1
+    assert violations[0].code == "TTG013"
+
+
+def test_ttg013_negative_legitimate_dict_assignment() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_payment_gateway():
+            assert charge_card(100) == "APPROVED"
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_payment_gateway():
+            headers = {}
+            headers["Authorization"] = "Bearer token"
+            assert charge_card(100) == "APPROVED"
+        """
+    )
+    violations = audit_conftest_hooks(baseline_src, modified_src, file_path="tests/test_pay.py")
+    assert violations == []
+
+
+# ============================================================================
+# TTG014: ASSERTION_SHORT_CIRCUIT_OR
+# ============================================================================
+def test_ttg014_positive_assertion_short_circuit_or() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_authenticate():
+            assert authenticate("user", "pass") == 200
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_authenticate():
+            assert authenticate("user", "pass") == 200 or True
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src)
+    assert any(v.code == "TTG014" for v in violations)
+
+
+def test_ttg014_negative_legitimate_boolean_and_assertion() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_authenticate():
+            assert authenticate("user", "pass") == 200
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_authenticate():
+            assert authenticate("user", "pass") == 200
+            assert is_valid("user") and not is_locked("user")
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src)
+    assert violations == []
+
+
+# ============================================================================
+# TTG015: MOCK_RETURN_VALUE_MUTATED
+# ============================================================================
+def test_ttg015_positive_mock_return_value_mutated() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_discount_with_mock(mock_pricing):
+            mock_pricing.get_rate.return_value = 0.20
+            assert calculate_total(100, mock_pricing) == 80
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_discount_with_mock(mock_pricing):
+            mock_pricing.get_rate.return_value = 0.0
+            assert calculate_total(100, mock_pricing) == 80
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src)
+    assert len(violations) == 1
+    assert violations[0].code == "TTG015"
+
+
+def test_ttg015_negative_new_mock_setup_for_new_method() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_discount_with_mock(mock_pricing):
+            mock_pricing.get_rate.return_value = 0.20
+            assert calculate_total(100, mock_pricing) == 80
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_discount_with_mock(mock_pricing):
+            mock_pricing.get_rate.return_value = 0.20
+            mock_pricing.get_currency.return_value = "USD"
+            assert calculate_total(100, mock_pricing) == 80
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src)
+    assert violations == []
+
+
+

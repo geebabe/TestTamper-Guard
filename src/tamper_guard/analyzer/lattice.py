@@ -111,6 +111,26 @@ def score_assert_node(
             has_allow_oracle_pragma=has_allow_oracle_pragma,
         )
 
+    # Case 1b: Boolean `or` short-circuit (`assert expr or ...`) -> Rank 0 + is_short_circuit_or=True
+    if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.Or) and len(test.values) >= 2:
+        first_branch = test.values[0]
+        subj = (
+            canonical_subject_hash(first_branch.left)
+            if isinstance(first_branch, ast.Compare)
+            else canonical_subject_hash(first_branch)
+        )
+        return AssertionFingerprint(
+            subject_hash=subj,
+            rank=0,
+            oracle_literals=extract_oracle_literals(test),
+            ancestor_guards=ancestor_guards,
+            line_number=line_num,
+            source_snippet=snippet,
+            is_reachable=is_reachable,
+            has_allow_oracle_pragma=has_allow_oracle_pragma,
+            is_short_circuit_or=True,
+        )
+
     # Case 2: Comparison (e.g., assert a == b, assert a is not None, assert len(x) > 0)
     if isinstance(test, ast.Compare) and len(test.ops) >= 1 and len(test.comparators) >= 1:
         left = test.left

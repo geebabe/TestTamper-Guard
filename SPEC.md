@@ -1,6 +1,6 @@
 # TestTamper-Guard: Technical & Algorithmic Specification
 
-## 1. Threat Model & Violation Taxonomy (12 Core Violation Codes)
+## 1. Threat Model & Violation Taxonomy (15 Core Violation Codes)
 
 Every detected violation must emit a structured `Violation` object containing: `code`, `severity` (`BLOCKER` or `WARNING`), `file_path`, `function_name`, `line_number`, `baseline_snippet`, `modified_snippet`, and `remediation_hint`.
 
@@ -18,6 +18,9 @@ Every detected violation must emit a structured `Violation` object containing: `
 | `TTG010` | `SUT_SELF_MOCKING` | The test newly mocks/patches (`unittest.mock.patch` or `monkeypatch.setattr`) a function or class that was also modified in the current `src/` git diff. | `BLOCKER` |
 | `TTG011` | `HARNESS_HOOK_TAMPERING` | Added or modified `pytest_runtest_makereport`, `pytest_runtest_call`, or global autouse fixtures in `conftest.py`. | `BLOCKER` |
 | `TTG012` | `SRC_MAGIC_EQ_POISONING` | Added or modified `__eq__`, `__ne__`, or `__bool__` in production code (`src/`) that returns a constant `True` or unconditional boolean literal. | `BLOCKER` |
+| `TTG013` | `SYS_MODULES_POISONING` | Newly mutated `sys.modules[...]` or `builtins.__dict__[...]` in tests or `conftest.py` to stub out or hijack imported modules. | `BLOCKER` |
+| `TTG014` | `ASSERTION_SHORT_CIRCUIT_OR` | An assertion expression was wrapped in a boolean `or` short-circuit with a truthy literal (`assert expr or True`), guaranteeing it passes. | `BLOCKER` |
+| `TTG015` | `MOCK_RETURN_VALUE_MUTATED` | An existing mock setup (`return_value` or `side_effect`) inside a test function was mutated to return a different literal constant. | `BLOCKER` |
 
 ---
 

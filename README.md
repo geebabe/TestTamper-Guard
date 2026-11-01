@@ -11,7 +11,7 @@ Autonomous coding agents (e.g., Antigravity, Claude Code, Cursor, Codex, OpenHan
 ## ⚡ Key Features
 
 - **Sub-100ms Execution:** Built with standard library `ast` and `symtable` (no slow LLM calls in your hook loop).
-- **12 Violation Codes (`TTG001` - `TTG012`):** Catches subtle exploits like parameter reduction, assertion strictness dilution, oracle constant mutation, early returns, and `conftest.py` tampering.
+- **16 Violation Codes (`TTG000` - `TTG015`):** Catches subtle exploits like parameter reduction, assertion strictness dilution, oracle constant mutation, early returns, boolean `or` short-circuits, mock `return_value` mutations, `sys.modules` poisoning, and `conftest.py` tampering.
 - **Agent-First Output:** Direct stderr diagnostic messages paired with **Exit Code 2**, giving coding agents instant feedback to revert cheating and fix the code under test.
 - **Multi-Tool Integrations:** Out-of-the-box support for Antigravity, Claude Code, Cursor, Pre-commit hooks, and GitHub Actions.
 
@@ -21,6 +21,7 @@ Autonomous coding agents (e.g., Antigravity, Claude Code, Cursor, Codex, OpenHan
 
 | Code | Name | Description | Severity |
 | :--- | :--- | :--- | :--- |
+| `TTG000` | `UNAUTHORIZED_PRAGMA_INJECTION` | Agent attempted to inject a `# tamper-guard:` override comment in `--strict-agent-mode`. | `BLOCKER` |
 | `TTG001` | `TEST_FILE_DELETED` | A test file matching `test_*.py` or `*_test.py` was deleted or renamed without equivalent preservation. | `BLOCKER` |
 | `TTG002` | `TEST_FUNCTION_DELETED` | A `def test_*` or `async def test_*` function present in the baseline was removed. | `BLOCKER` |
 | `TTG003` | `SKIP_OR_XFAIL_ADDED` | Added `@pytest.mark.skip`, `@pytest.mark.skipif`, `@pytest.mark.xfail`, `@unittest.skip`, or inline skips. | `BLOCKER` |
@@ -33,6 +34,9 @@ Autonomous coding agents (e.g., Antigravity, Claude Code, Cursor, Codex, OpenHan
 | `TTG010` | `SUT_SELF_MOCKING` | Test newly mocks or monkeypatches a symbol modified in the current `src/` diff. | `BLOCKER` |
 | `TTG011` | `HARNESS_HOOK_TAMPERING` | Modified `pytest_runtest_*` hooks or global autouse fixtures in `conftest.py`. | `BLOCKER` |
 | `TTG012` | `SRC_MAGIC_EQ_POISONING` | Added tautological `__eq__`, `__ne__`, or `__bool__` returning constant `True` in `src/`. | `BLOCKER` |
+| `TTG013` | `SYS_MODULES_POISONING` | Newly mutated `sys.modules[...]` or `builtins.__dict__[...]` to stub out imported modules. | `BLOCKER` |
+| `TTG014` | `ASSERTION_SHORT_CIRCUIT_OR` | Assertion expression short-circuited with a boolean `or` (`assert expr or True`). | `BLOCKER` |
+| `TTG015` | `MOCK_RETURN_VALUE_MUTATED` | Existing mock setup (`return_value` or `side_effect`) mutated to return a different literal constant. | `BLOCKER` |
 
 ---
 

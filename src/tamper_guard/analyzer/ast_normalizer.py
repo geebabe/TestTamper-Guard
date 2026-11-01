@@ -6,7 +6,13 @@ import ast
 import io
 import tokenize
 
-from tamper_guard.analyzer.lattice import score_assert_node, score_call_assertion
+from typing import Any
+
+from tamper_guard.analyzer.lattice import (
+    extract_oracle_literals,
+    score_assert_node,
+    score_call_assertion,
+)
 from tamper_guard.models import AssertionFingerprint, FunctionASTSummary
 
 SKIP_DECORATOR_NAMES = frozenset(
@@ -177,6 +183,43 @@ def _extract_mock_target(call_node: ast.Call, source_lines: list[str]) -> tuple[
     return None
 
 
+def _extract_mock_return_oracle_from_stmt(
+    stmt: ast.stmt, source_lines: list[str]
+) -> list[tuple[str, tuple[tuple[str, Any], ...], int, str]]:
+    """Extract `(target_key, oracle_literals, lineno, snippet)` for mock `return_value` / `side_effect` setups."""
+    results: list[tuple[str, tuple[tuple[str, Any], ...], int, str]] = []
+
+    # 1. Attribute assignment: `mock_obj.method.return_value = <expr>`
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign)):
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        value = stmt.value
+        if value is not None:
+            oracles = extract_oracle_literals(value)
+            if oracles:
+                for tgt in targets:
+                    if isinstance(tgt, ast.Attribute) and tgt.attr in ("return_value", "side_effect"):
+                        base_name = _get_dotted_name(tgt.value)
+                        if base_name:
+                            key = f"{base_name}.{tgt.attr}"
+                            results.append(
+                                (key, oracles, getattr(stmt, "lineno", 1), _get_snippet(stmt, source_lines))
+                            )
+
+    # 2. Keyword `return_value=...` inside `patch(...)` calls
+    for child in ast.walk(stmt):
+        if isinstance(child, ast.Call):
+            mock_info = _extract_mock_target(child, source_lines)
+            if mock_info is not None:
+                target_name, lineno, snippet = mock_info
+                for kw in child.keywords:
+                    if kw.arg in ("return_value", "side_effect"):
+                        oracles = extract_oracle_literals(kw.value)
+                        if oracles:
+                            results.append((f"{target_name}.{kw.arg}", oracles, lineno, snippet))
+
+    return results
+
+
 class _FunctionBodyAnalyzer:
     """Analyzes statements inside a single test function for assertions, skips, mocks, and control flow."""
 
@@ -190,6 +233,7 @@ class _FunctionBodyAnalyzer:
         self.early_return_line: int | None = None
         self.early_return_snippet = ""
         self.mocked_targets: list[tuple[str, int, str]] = []
+        self.mock_return_oracles: dict[str, tuple[tuple[tuple[str, Any], ...], int, str]] = {}
 
     def analyze_function(self, func_node: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         # Check decorators for @patch(...)
@@ -326,6 +370,16 @@ class _FunctionBodyAnalyzer:
                     mock_info = _extract_mock_target(ctx, self.source_lines)
                     if mock_info is not None:
                         self.mocked_targets.append(mock_info)
+                        target_name, lineno_ctx, snippet_ctx = mock_info
+                        for kw in ctx.keywords:
+                            if kw.arg in ("return_value", "side_effect"):
+                                oracles = extract_oracle_literals(kw.value)
+                                if oracles:
+                                    self.mock_return_oracles[f"{target_name}.{kw.arg}"] = (
+                                        oracles,
+                                        lineno_ctx,
+                                        snippet_ctx,
+                                    )
             self._walk_stmt_list(stmt.body, guards + ("With",), terminated=not is_reachable)
 
     def _inspect_stmt_expressions(
@@ -337,6 +391,9 @@ class _FunctionBodyAnalyzer:
         """Inspect expressions belonging directly to `stmt` (excluding nested statement blocks)."""
         if isinstance(stmt, (ast.If, ast.For, ast.AsyncFor, ast.While, ast.Try, ast.With, ast.AsyncWith, ast.Assert)):
             return
+
+        for key, oracles, lineno, snippet in _extract_mock_return_oracle_from_stmt(stmt, self.source_lines):
+            self.mock_return_oracles[key] = (oracles, lineno, snippet)
 
         for child in ast.walk(stmt):
             if isinstance(child, ast.Call):
@@ -407,6 +464,7 @@ def parse_test_functions(source: str) -> dict[str, FunctionASTSummary]:
             early_return_snippet=analyzer.early_return_snippet,
             source_snippet=_get_snippet(node, source_lines),
             mocked_targets=analyzer.mocked_targets,
+            mock_return_oracles=analyzer.mock_return_oracles,
         )
 
     for top_node in tree.body:
