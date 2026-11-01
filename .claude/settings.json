@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tamper-guard check --base HEAD --strict-agent-mode --format agent"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "matcher": "",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "tamper-guard check --base HEAD --strict-agent-mode --format agent"
+          }
+        ]
+      }
+    ]
+  }
+}

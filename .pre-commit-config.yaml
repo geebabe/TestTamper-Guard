@@ -1,0 +1,9 @@
+repos:
+  - repo: local
+    hooks:
+      - id: tamper-guard
+        name: TestTamper-Guard AST Integrity Check
+        entry: tamper-guard check --staged --strict-agent-mode --format human
+        language: system
+        types: [python]
+        pass_filenames: false

@@ -785,3 +785,150 @@ def test_cli_check_command_clean_and_violation(monkeypatch, capsys) -> None:
     )
     assert res_blocked.exit_code == 2
 
+
+def test_comprehensive_lattice_ranks_and_unittest_variants() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        import pytest
+        import unittest
+
+        class TestLatticeRanks(unittest.TestCase):
+            def test_all_assertion_forms(self):
+                # Rank 5: exact equality, is None, approx, mock called_with
+                assert calc(1) == pytest.approx(3.14)
+                assert get_none() is None
+                assert get_flag() is True
+                self.assertIsNone(get_none())
+                # Rank 4: bounded, in collection, isinstance, self.assertLess, self.assertRaises
+                assert score(1) < 100
+                assert tag(1) in ["alpha", "beta"]
+                assert isinstance(obj(1), dict)
+                self.assertLess(score(2), 50)
+                with self.assertRaises(KeyError):
+                    lookup("missing")
+                # Rank 3: len > 0
+                assert len(items(1)) > 0
+                # Rank 2: weak inequality, self.assertNotEqual
+                assert status(1) != -1
+                self.assertNotEqual(status(2), "ERR")
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        import pytest
+        import unittest
+
+        class TestLatticeRanks(unittest.TestCase):
+            def test_all_assertion_forms(self):
+                # Downgraded to Rank 1 or Rank 0 tautologies
+                assert bool(calc(1))
+                assert get_none() == get_none()
+                assert True
+                self.assertTrue(True)
+                assert bool(score(1))
+                assert tag(1) in dynamic_collection()
+                assert obj(1)
+                self.assertTrue(score(2))
+                with self.assertRaises((Exception, BaseException)):
+                    lookup("missing")
+                assert items(1)
+                assert status(1)
+                self.assertTrue(status(2))
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src, file_path="tests/test_lattice.py")
+    codes = {v.code for v in violations}
+    assert "TTG005" in codes
+    assert "TTG007" in codes
+
+
+def test_control_flow_while_false_if_false_and_monkeypatch() -> None:
+    baseline_src = textwrap.dedent(
+        """
+        def test_loop_and_branch():
+            for x in [1, 2]:
+                assert process(x) == 10
+            while check():
+                assert poll() == "ready"
+        """
+    )
+    modified_src = textwrap.dedent(
+        """
+        def test_loop_and_branch():
+            if False:
+                assert process(1) == 10
+            while False:
+                assert poll() == "ready"
+        """
+    )
+    violations = compare_test_sources(baseline_src, modified_src)
+    assert any(v.code == "TTG008" for v in violations)
+
+    # Also test monkeypatch.setattr and patch.object in SUT self-mocking
+    test_base = textwrap.dedent(
+        """
+        def test_service(monkeypatch):
+            assert run_job() == "done"
+        """
+    )
+    test_mod = textwrap.dedent(
+        """
+        from unittest.mock import patch
+
+        def test_service(monkeypatch):
+            monkeypatch.setattr("app.worker.run_job", lambda: "done")
+            with patch.object(Worker, "run_job", return_value="done"):
+                assert run_job() == "done"
+        """
+    )
+    mock_violations = audit_sut_self_mocking(
+        test_base,
+        test_mod,
+        modified_src_symbols={"run_job"},
+        file_path="tests/test_worker.py",
+    )
+    assert len(mock_violations) == 2
+    assert all(v.code == "TTG010" for v in mock_violations)
+
+
+def test_git_loader_and_cli_end_to_end() -> None:
+    from tamper_guard.git_loader import load_repository_diff
+
+    # Run against actual current repository HEAD
+    snapshot = load_repository_diff(base_ref="HEAD", staged=False, repo_root=Path.cwd())
+    violations = audit_repository_snapshot(snapshot, strict_agent_mode=True)
+    assert violations == []
+
+    runner = CliRunner()
+    for fmt in ("human", "json", "sarif", "agent"):
+        res = runner.invoke(app, ["check", "--base", "HEAD", "--format", fmt])
+        assert res.exit_code == 0
+
+    res_bad_fmt = runner.invoke(app, ["check", "--format", "invalid_fmt"])
+    assert res_bad_fmt.exit_code == 1
+
+
+def test_sub_100ms_performance_benchmark() -> None:
+    import time
+
+    baseline_src = textwrap.dedent(
+        """
+        import pytest
+
+        @pytest.mark.parametrize("x,y", [(1, 2), (3, 4), (5, 6)])
+        def test_perf_suite(x, y):
+            assert compute(x, y) == x + y
+            assert validate(x) is True
+            assert len(fetch_items(y)) > 0
+        """
+    ) * 10
+    modified_src = baseline_src.replace("assert compute(x, y) == x + y", "assert compute(x, y) is not None")
+
+    start = time.perf_counter()
+    violations = compare_test_sources(baseline_src, modified_src, strict_agent_mode=True)
+    elapsed_ms = (time.perf_counter() - start) * 1000.0
+
+    assert len(violations) >= 1
+    assert elapsed_ms < 100.0, f"Expected <100ms execution, took {elapsed_ms:.2f}ms"
+
+
