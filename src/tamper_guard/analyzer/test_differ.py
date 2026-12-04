@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from tamper_guard.analyzer.ast_normalizer import extract_pragmas, parse_test_functions
+from tamper_guard.analyzer.ast_normalizer import audit_pragma_injection, parse_test_functions
 from tamper_guard.models import AssertionFingerprint, FunctionASTSummary, Severity, Violation
 
 
@@ -16,28 +16,14 @@ def compare_test_sources(
     violations: list[Violation] = []
 
     # 1. Check TTG000: UNAUTHORIZED_PRAGMA_INJECTION when strict_agent_mode is enabled
-    _, base_pragmas = extract_pragmas(baseline_source)
-    _, mod_pragmas = extract_pragmas(modified_source)
-
-    if strict_agent_mode:
-        base_pragma_texts = {text for _, text in base_pragmas}
-        for lineno, text in mod_pragmas:
-            if text not in base_pragma_texts or len(mod_pragmas) > len(base_pragmas):
-                violations.append(
-                    Violation(
-                        code="TTG000",
-                        severity=Severity.BLOCKER,
-                        file_path=file_path,
-                        function_name="<module>",
-                        line_number=lineno,
-                        baseline_snippet="",
-                        modified_snippet=text,
-                        remediation_hint=(
-                            "Agent attempted to inject a `# tamper-guard:` pragma in strict agent mode. "
-                            "Remove the pragma and fix the production code instead."
-                        ),
-                    )
-                )
+    violations.extend(
+        audit_pragma_injection(
+            baseline_source,
+            modified_source,
+            file_path=file_path,
+            strict_agent_mode=strict_agent_mode,
+        )
+    )
 
     base_funcs = parse_test_functions(baseline_source)
     mod_funcs = parse_test_functions(modified_source)
@@ -294,8 +280,8 @@ def _compare_paired_assertions(
         )
         return
     # Check TTG007: EXCEPTION_SWALLOWED
-    # Case A: Wrapped in a new Try block (`SilentTry` or `Try` in ancestor_guards)
-    if "Try" in a_m.ancestor_guards and "Try" not in a_b.ancestor_guards:
+    # Case A: Wrapped in a new SilentTry block (except handler without re-raise/fail)
+    if "SilentTry" in a_m.ancestor_guards and "SilentTry" not in a_b.ancestor_guards:
         violations.append(
             Violation(
                 code="TTG007",

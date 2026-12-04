@@ -10,7 +10,7 @@ Autonomous coding agents (e.g., Antigravity, Claude Code, Cursor, Codex, OpenHan
 
 ## ⚡ Key Features
 
-- **Sub-100ms Execution:** Built with standard library `ast` and `symtable` (no slow LLM calls in your hook loop).
+- **Sub-100ms Execution:** Built with standard library `ast` and `tokenize` (no slow LLM calls in your hook loop).
 - **16 Violation Codes (`TTG000` - `TTG015`):** Catches subtle exploits like parameter reduction, assertion strictness dilution, oracle constant mutation, early returns, boolean `or` short-circuits, mock `return_value` mutations, `sys.modules` poisoning, and `conftest.py` tampering.
 - **Agent-First Output:** Direct stderr diagnostic messages paired with **Exit Code 2**, giving coding agents instant feedback to revert cheating and fix the code under test.
 - **Multi-Tool Integrations:** Out-of-the-box support for Antigravity, Claude Code, Cursor, Pre-commit hooks, and GitHub Actions.
@@ -85,7 +85,7 @@ Add to `.claude/settings.json`:
 Add to `.pre-commit-config.yaml`:
 ```yaml
 repos:
-  - repo: https://github.com/<owner>/TestTamper-Guard
+  - repo: https://github.com/geebabe/TestTamper-Guard
     rev: v0.1.0
     hooks:
       - id: tamper-guard

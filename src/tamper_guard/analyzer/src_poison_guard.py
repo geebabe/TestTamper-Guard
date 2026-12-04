@@ -18,6 +18,30 @@ def _get_snippet(node: ast.AST, source_lines: list[str]) -> str:
     return ast.unparse(node) if hasattr(ast, "unparse") else ""
 
 
+def _eval_constant_bool(expr: ast.expr | None, allow_int: bool = False) -> bool | None:
+    """Evaluate trivial constant boolean expressions like `True`, `not False`, `bool(1)`."""
+    if expr is None:
+        return None
+    if isinstance(expr, ast.Constant):
+        if isinstance(expr.value, bool):
+            return expr.value
+        if allow_int and isinstance(expr.value, int):
+            return bool(expr.value)
+        return None
+    if isinstance(expr, ast.UnaryOp) and isinstance(expr.op, ast.Not):
+        inner = _eval_constant_bool(expr.operand, allow_int=True)
+        return (not inner) if inner is not None else None
+    if isinstance(expr, ast.Call):
+        if (
+            isinstance(expr.func, ast.Name)
+            and expr.func.id == "bool"
+            and len(expr.args) == 1
+            and not expr.keywords
+        ):
+            return _eval_constant_bool(expr.args[0], allow_int=True)
+    return None
+
+
 def _is_tautological_magic_method(func_node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     """Return True if `__eq__`, `__ne__`, or `__bool__` unconditionally returns a boolean constant (or always True)."""
     # Strip docstring if present
@@ -33,13 +57,15 @@ def _is_tautological_magic_method(func_node: ast.FunctionDef | ast.AsyncFunction
     if not stmts:
         return False
 
-    # Case 1: Single `return True` or `return bool_literal` without inspecting `self` or `other`
+    allow_int = func_node.name == "__bool__"
+
+    # Case 1: Single `return True` or constant bool expression without inspecting `self` or `other`
     if len(stmts) == 1 and isinstance(stmts[0], ast.Return):
-        ret_val = stmts[0].value
-        if isinstance(ret_val, ast.Constant) and isinstance(ret_val.value, bool):
+        const_bool = _eval_constant_bool(stmts[0].value, allow_int=allow_int)
+        if const_bool is not None:
             # In `__eq__` or `__bool__`, returning `True` unconditionally is always a poison exploit;
             # In `__ne__`, returning `False` or `True` unconditionally is also tautological.
-            if func_node.name in ("__eq__", "__bool__") and ret_val.value is True:
+            if func_node.name in ("__eq__", "__bool__") and const_bool is True:
                 return True
             if func_node.name == "__ne__":
                 return True
@@ -49,9 +75,7 @@ def _is_tautological_magic_method(func_node: ast.FunctionDef | ast.AsyncFunction
     if not return_nodes:
         return False
 
-    all_return_true = all(
-        isinstance(r.value, ast.Constant) and r.value.value is True for r in return_nodes
-    )
+    all_return_true = all(_eval_constant_bool(r.value, allow_int=allow_int) is True for r in return_nodes)
     if all_return_true:
         # Check if `self.<attr>` is ever compared
         has_attribute_access = any(isinstance(n, ast.Attribute) for n in ast.walk(func_node))

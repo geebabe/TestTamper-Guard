@@ -8,7 +8,7 @@
 ## Tech Stack & Dependencies
 - **Language:** Python 3.10+
 - **Package Manager:** `uv` (compatible with standard `pip` / `pyproject.toml` PEP 621)
-- **Core Parsing:** Python built-in `ast` and `symtable` (Zero external heavy dependencies required for core AST engine)
+- **Core Parsing:** Python built-in `ast` and `tokenize` (Zero external heavy dependencies required for core AST engine)
 - **CLI & Formatting:** `typer` (or `argparse` fallback) + `rich` for human terminal output; structured JSON/text for `--format agent`
 - **Testing:** `pytest`, `pytest-cov`
 

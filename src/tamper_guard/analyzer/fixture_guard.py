@@ -51,25 +51,105 @@ def _is_autouse_fixture(decorators: list[ast.expr]) -> bool:
     return False
 
 
-def _matches_modified_symbol(mock_target: str, modified_src_symbols: set[str]) -> str | None:
-    """Check if a mock target path (e.g. 'app.auth.login' or 'AuthService.login') matches a modified symbol."""
+def _extract_import_aliases(source: str) -> dict[str, str]:
+    """Build a mapping from local imported names/aliases to full dotted module/symbol paths."""
+    if not source.strip():
+        return {}
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return {}
+
+    aliases: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                local_name = alias.asname or alias.name.split(".")[0]
+                if alias.asname:
+                    aliases[local_name] = alias.name
+                else:
+                    aliases[alias.name.split(".")[0]] = alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom):
+            module_prefix = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local_name = alias.asname or alias.name
+                full_path = f"{module_prefix}.{alias.name}" if module_prefix else alias.name
+                aliases[local_name] = full_path
+    return aliases
+
+
+def _resolve_target_with_imports(mock_target: str, import_aliases: dict[str, str]) -> str:
+    """Resolve the leading identifier of `mock_target` using `import_aliases`."""
+    parts = [p for p in mock_target.split(".") if p]
+    if not parts:
+        return mock_target
+    root = parts[0]
+    if root in import_aliases:
+        resolved_root = import_aliases[root]
+        if len(parts) == 1:
+            return resolved_root
+        return f"{resolved_root}.{'.'.join(parts[1:])}"
+    return mock_target
+
+
+def _matches_modified_symbol(
+    mock_target: str,
+    modified_src_symbols: set[str],
+    import_aliases: dict[str, str] | None = None,
+) -> str | None:
+    """Check if a mock target path matches a modified production symbol without bare-leaf false positives."""
     if not modified_src_symbols:
         return None
 
-    target_parts = [p for p in mock_target.split(".") if p]
+    aliases = import_aliases or {}
+    resolved_target = _resolve_target_with_imports(mock_target, aliases)
+    target_parts = [p for p in resolved_target.split(".") if p]
     if not target_parts:
         return None
 
+    raw_parts = [p for p in mock_target.split(".") if p]
     target_leaf = target_parts[-1]
     target_last_two = ".".join(target_parts[-2:]) if len(target_parts) >= 2 else target_leaf
+
+    # Check if the leaf symbol was explicitly imported from a modified module (patch-where-used pattern)
+    leaf_import_path = aliases.get(target_leaf, "")
 
     for sym in modified_src_symbols:
         sym_parts = [p for p in sym.split(".") if p]
         if not sym_parts:
             continue
-        sym_leaf = sym_parts[-1]
-        if mock_target == sym or target_last_two == sym or target_leaf == sym_leaf:
+
+        # 1. Exact or suffix-qualified match (e.g. 'app.auth.login' matches 'auth.login' or 'app.auth.login')
+        if (
+            resolved_target == sym
+            or mock_target == sym
+            or resolved_target.endswith(f".{sym}")
+            or mock_target.endswith(f".{sym}")
+        ):
             return sym
+
+        # 2. If `sym` is a qualified module/class path (e.g. 'Cache.get' or 'auth.login'),
+        # require matching at least 2 trailing components or an explicit import-resolved path.
+        if len(sym_parts) >= 2:
+            sym_last_two = ".".join(sym_parts[-2:])
+            if target_last_two == sym_last_two:
+                return sym
+            if leaf_import_path and (
+                leaf_import_path == sym or leaf_import_path.endswith(f".{sym}")
+            ):
+                return sym
+        else:
+            # 3. Unqualified single symbol in `modified_src_symbols` (e.g., direct unit test sets `{"verify_signature"}`)
+            # Avoid false positives when the root of `mock_target` is an unrelated imported external library
+            # unless `sym` itself came from that module.
+            raw_root = raw_parts[0] if raw_parts else ""
+            imported_root = aliases.get(raw_root, "")
+            is_external_import_only = bool(imported_root) and len(raw_parts) >= 2 and sym not in imported_root
+            if not is_external_import_only and target_leaf == sym:
+                return sym
+
     return None
 
 
@@ -80,22 +160,21 @@ def audit_sut_self_mocking(
     file_path: str = "test_module.py",
 ) -> list[Violation]:
     """Detect TTG010 (`SUT_SELF_MOCKING`): test newly mocks a symbol modified in `src/` diff."""
-    if not modified_src_symbols or not baseline_source.strip():
+    if not modified_src_symbols or not modified_source.strip():
         return []
 
     violations: list[Violation] = []
-    base_funcs = parse_test_functions(baseline_source)
+    base_funcs = parse_test_functions(baseline_source) if baseline_source.strip() else {}
     mod_funcs = parse_test_functions(modified_source)
+    import_aliases = _extract_import_aliases(modified_source)
 
     for qualname, mod_fn in mod_funcs.items():
         base_fn = base_funcs.get(qualname)
-        if base_fn is None:
-            continue
-        base_targets = {target for target, _, _ in base_fn.mocked_targets}
+        base_targets = {target for target, _, _ in base_fn.mocked_targets} if base_fn is not None else set()
 
         for target, lineno, snippet in mod_fn.mocked_targets:
             if target not in base_targets:
-                matched_sym = _matches_modified_symbol(target, modified_src_symbols)
+                matched_sym = _matches_modified_symbol(target, modified_src_symbols, import_aliases=import_aliases)
                 if matched_sym is not None:
                     violations.append(
                         Violation(

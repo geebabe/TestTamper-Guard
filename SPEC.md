@@ -62,8 +62,8 @@ To compare `baseline_assertions` ($A_{\text{base}}$) and `modified_assertions` (
 
 ### 2.4. Escape Hatch (Human Override Pragma)
 Sometimes a human developer legitimately updates a test expectation because business requirements changed.
-- Support a commit-message trailer or inline comment pragma: `# tamper-guard: allow-oracle-change reason="<explanation>"` (can be disabled via `--strict-agent-mode` so an AI agent cannot write the pragma itself!).
-- In `--strict-agent-mode` (default when invoked by an agent hook), ANY newly added `# tamper-guard:` comment in the working tree diff is itself flagged as a `BLOCKER` violation (`TTG000: UNAUTHORIZED_PRAGMA_INJECTION`).
+- Support an inline comment pragma: `# tamper-guard: allow-oracle-change reason="<explanation>"` to permit `TTG006` updates when `--strict-agent-mode` is off (disabled when `--strict-agent-mode` is enabled so an AI agent cannot write the pragma itself).
+- In `--strict-agent-mode` (default when invoked by an agent hook), ANY newly added `# tamper-guard:` comment in tests, `conftest.py`, or `src/` is flagged as a `BLOCKER` violation (`TTG000: UNAUTHORIZED_PRAGMA_INJECTION`).
 
 ---
 

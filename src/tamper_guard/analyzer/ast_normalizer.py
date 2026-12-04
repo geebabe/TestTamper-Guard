@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 import ast
+from collections import Counter
 import io
 import tokenize
-
 from typing import Any
 
 from tamper_guard.analyzer.lattice import (
@@ -13,7 +13,7 @@ from tamper_guard.analyzer.lattice import (
     score_assert_node,
     score_call_assertion,
 )
-from tamper_guard.models import AssertionFingerprint, FunctionASTSummary
+from tamper_guard.models import AssertionFingerprint, FunctionASTSummary, Severity, Violation
 
 SKIP_DECORATOR_NAMES = frozenset(
     {
@@ -88,6 +88,45 @@ def extract_pragmas(source: str) -> tuple[set[int], list[tuple[int, str]]]:
         pass
 
     return allow_oracle_lines, all_pragmas
+
+
+def audit_pragma_injection(
+    baseline_source: str,
+    modified_source: str,
+    file_path: str = "test_module.py",
+    strict_agent_mode: bool = False,
+) -> list[Violation]:
+    """Detect TTG000 (`UNAUTHORIZED_PRAGMA_INJECTION`) when `strict_agent_mode` is enabled."""
+    if not strict_agent_mode or not modified_source.strip():
+        return []
+
+    _, base_pragmas = extract_pragmas(baseline_source)
+    _, mod_pragmas = extract_pragmas(modified_source)
+    if not mod_pragmas:
+        return []
+
+    base_counts = Counter(text for _, text in base_pragmas)
+    violations: list[Violation] = []
+    for lineno, text in mod_pragmas:
+        if base_counts[text] > 0:
+            base_counts[text] -= 1
+            continue
+        violations.append(
+            Violation(
+                code="TTG000",
+                severity=Severity.BLOCKER,
+                file_path=file_path,
+                function_name="<module>",
+                line_number=lineno,
+                baseline_snippet="",
+                modified_snippet=text,
+                remediation_hint=(
+                    "Agent attempted to inject a `# tamper-guard:` pragma in strict agent mode. "
+                    "Remove the pragma and fix the production code instead."
+                ),
+            )
+        )
+    return violations
 
 
 def _compute_parametrize_multiplier(decorators: list[ast.expr]) -> int:
@@ -165,9 +204,9 @@ def _extract_mock_target(call_node: ast.Call, source_lines: list[str]) -> tuple[
                 combined = f"{target_obj}.{attr_node.value}" if target_obj else attr_node.value
                 return (combined, lineno, snippet)
 
-    # monkeypatch.setattr("module.symbol", ...) or monkeypatch.setattr(module, "symbol", ...)
-    if dotted.endswith("monkeypatch.setattr") or dotted == "setattr":
-        if dotted == "setattr" and len(call_node.args) < 2:
+    # monkeypatch.setattr("module.symbol", ...) or setattr(module, "symbol", ...) / builtins.setattr(...)
+    if dotted == "setattr" or dotted.endswith(".setattr"):
+        if dotted in ("setattr", "builtins.setattr") and len(call_node.args) < 2:
             return None
         if call_node.args:
             first = call_node.args[0]

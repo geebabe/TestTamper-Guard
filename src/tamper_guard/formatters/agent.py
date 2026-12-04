@@ -12,10 +12,16 @@ def format_agent_output(violations: list[Violation]) -> str:
 
     lines: list[str] = []
     for v in violations:
+        revert_hint = (
+            f" Run `git checkout -- {v.file_path}` to restore the baseline file."
+            if v.code != "TTG012" and v.file_path
+            else ""
+        )
         line = (
             f"[TAMPER-GUARD BLOCKED | {v.code}] {v.file_path}:{v.function_name}:{v.line_number} "
             f"— {v.remediation_hint} "
             "Action required: Revert test weakening and fix the underlying implementation in production code."
+            f"{revert_hint}"
         )
         lines.append(line)
     return "\n".join(lines)

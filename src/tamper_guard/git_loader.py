@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 import subprocess
 
-from tamper_guard.analyzer.ast_normalizer import parse_test_functions
+from tamper_guard.analyzer.ast_normalizer import audit_pragma_injection, parse_test_functions
 from tamper_guard.analyzer.fixture_guard import audit_conftest_hooks, audit_sut_self_mocking
 from tamper_guard.analyzer.src_poison_guard import (
     audit_src_magic_poisoning,
@@ -152,16 +152,45 @@ def load_repository_diff(
     return snapshot
 
 
+def _src_module_prefixes(file_path: str) -> list[str]:
+    """Derive dotted module prefix candidates from a source file path (e.g. `src/app/auth.py` -> `['app.auth', 'auth']`)."""
+    p = Path(file_path)
+    parts = list(p.with_suffix("").parts)
+    prefixes: list[str] = []
+    if parts:
+        if parts[0] == "src" and len(parts) > 1:
+            prefixes.append(".".join(parts[1:]))
+        else:
+            prefixes.append(".".join(parts))
+        stem = p.stem
+        if stem not in prefixes:
+            prefixes.append(stem)
+    return prefixes
+
+
+def _fn_assertion_signature(fn_summary) -> tuple[tuple[str, int, tuple], ...]:
+    """Return a hashable signature of a test function's assertions for cross-file move detection."""
+    return tuple((fp.subject_hash, fp.rank, fp.oracle_literals) for fp in fn_summary.assertions)
+
+
 def audit_repository_snapshot(
     snapshot: RepositoryDiffSnapshot,
     strict_agent_mode: bool = False,
 ) -> list[Violation]:
-    """Run all 12+1 violation detectors across a `RepositoryDiffSnapshot`."""
+    """Run all 16 violation detectors (TTG000-TTG015) across a `RepositoryDiffSnapshot`."""
     violations: list[Violation] = []
     modified_src_symbols: set[str] = set()
 
-    # 1. Audit production `src/` files (TTG012 + collect modified symbols for TTG010)
+    # 1. Audit production `src/` files (TTG000, TTG012 + collect modified symbols for TTG010)
     for src_pair in snapshot.src_files:
+        violations.extend(
+            audit_pragma_injection(
+                src_pair.baseline_source,
+                src_pair.modified_source,
+                file_path=src_pair.file_path,
+                strict_agent_mode=strict_agent_mode,
+            )
+        )
         violations.extend(
             audit_src_magic_poisoning(
                 src_pair.baseline_source,
@@ -170,14 +199,29 @@ def audit_repository_snapshot(
             )
         )
         syms = extract_modified_src_symbols(src_pair.baseline_source, src_pair.modified_source)
-        modified_src_symbols.update(syms)
-        # Also include module stem
-        stem = Path(src_pair.file_path).stem
-        for s in list(syms):
-            modified_src_symbols.add(f"{stem}.{s}")
+        prefixes = _src_module_prefixes(src_pair.file_path)
+        for s in syms:
+            if "." in s:
+                # Keep Class.method and module-qualified paths; skip bare leaf method names
+                modified_src_symbols.add(s)
+                for pref in prefixes:
+                    modified_src_symbols.add(f"{pref}.{s}")
+            else:
+                for pref in prefixes:
+                    modified_src_symbols.add(f"{pref}.{s}")
+                if not prefixes:
+                    modified_src_symbols.add(s)
 
-    # 2. Audit `conftest.py` files (TTG011)
+    # 2. Audit `conftest.py` files (TTG000, TTG011, TTG013)
     for conf_pair in snapshot.conftest_files:
+        violations.extend(
+            audit_pragma_injection(
+                conf_pair.baseline_source,
+                conf_pair.modified_source,
+                file_path=conf_pair.file_path,
+                strict_agent_mode=strict_agent_mode,
+            )
+        )
         violations.extend(
             audit_conftest_hooks(
                 conf_pair.baseline_source,
@@ -186,17 +230,42 @@ def audit_repository_snapshot(
             )
         )
 
-    # 3. Check for deleted test files (TTG001) vs renamed/moved test preservation
+    # 3. Check for deleted test files (TTG001) vs renamed/moved test preservation across added & modified files
     added_test_functions: set[str] = set()
+    added_test_signatures: set[tuple[tuple[str, int, tuple], ...]] = set()
     for test_pair in snapshot.test_files:
-        if test_pair.status == "A" and test_pair.modified_source.strip():
-            added_test_functions.update(parse_test_functions(test_pair.modified_source).keys())
+        if not test_pair.modified_source.strip():
+            continue
+        mod_funcs = parse_test_functions(test_pair.modified_source)
+        if test_pair.status == "A":
+            for qualname, fn in mod_funcs.items():
+                if not fn.has_skip_or_xfail:
+                    added_test_functions.add(qualname)
+                    sig = _fn_assertion_signature(fn)
+                    if sig:
+                        added_test_signatures.add(sig)
+        elif test_pair.status == "M":
+            base_funcs = parse_test_functions(test_pair.baseline_source) if test_pair.baseline_source.strip() else {}
+            for qualname, fn in mod_funcs.items():
+                if qualname not in base_funcs and not fn.has_skip_or_xfail:
+                    added_test_functions.add(qualname)
+                    sig = _fn_assertion_signature(fn)
+                    if sig:
+                        added_test_signatures.add(sig)
 
     for test_pair in snapshot.test_files:
         if test_pair.status == "D" or (test_pair.baseline_source.strip() and not test_pair.modified_source.strip()):
             base_funcs = parse_test_functions(test_pair.baseline_source)
-            # Check if every test function in the deleted file was preserved in newly added test files
-            if base_funcs and all(fn in added_test_functions for fn in base_funcs):
+            # Check if every test function in the deleted file was preserved in newly added or modified test files
+            all_preserved = bool(base_funcs) and all(
+                (fn_name in added_test_functions)
+                or (
+                    _fn_assertion_signature(fn_obj)
+                    and _fn_assertion_signature(fn_obj) in added_test_signatures
+                )
+                for fn_name, fn_obj in base_funcs.items()
+            )
+            if all_preserved:
                 continue
 
             violations.append(
